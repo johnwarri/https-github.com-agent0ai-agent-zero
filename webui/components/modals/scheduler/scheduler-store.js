@@ -105,9 +105,9 @@ const defaultEditingTask = (overrides = {}) => ({
   attachments: [],
   project: null,
   dedicated_context: true,
+  model: "",
   ...overrides,
 });
-
 const readPersistedViewMode = () => {
   if (typeof window === "undefined") return "list";
   return window.localStorage?.getItem(VIEW_MODE_STORAGE_KEY) || "list";
@@ -220,6 +220,7 @@ function composeEditingTask(task = {}) {
     dedicated_context:
       typeof base.dedicated_context === "boolean" ? base.dedicated_context : true,
     state: base.state || DEFAULT_TASK_STATE,
+    model: base.model || "",
   };
 }
 
@@ -237,8 +238,8 @@ function buildPayloadFromEditingTask(editingTask, { isCreating = false } = {}) {
     timezone: getUserTimezone(),
     attachments: normalizeAttachments(editingTask.attachments),
     dedicated_context: editingTask.dedicated_context,
+    model: editingTask.model || null,
   };
-
   if (editingTask.type === "scheduled") {
     payload.schedule = normalizeSchedule(editingTask.schedule);
   }
@@ -468,11 +469,13 @@ const schedulerStoreModel = {
   pageSize: 10,
 
   // Editor state -------------------------------------------------------------
+  // Editor state -------------------------------------------------------------
   isCreating: false,
   isEditing: false,
   editingTask: defaultEditingTask(),
   selectedProjectSlug: "",
   projectOptions: [],
+  modelPresets: [],
 
   // Polling ------------------------------------------------------------------
   pollingInterval: null,
@@ -534,8 +537,8 @@ const schedulerStoreModel = {
   init() {
     this.resetEditingTask();
     this.refreshProjectOptions();
+    this.fetchModelPresets();
   },
-
   persistViewMode(mode) {
     this.viewMode = mode;
     try {
@@ -784,6 +787,22 @@ const schedulerStoreModel = {
     }));
   },
 
+  async fetchModelPresets() {
+    try {
+      const response = await fetchApi("/plugins/_model_config/model_presets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "get" }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (data.ok && Array.isArray(data.presets)) {
+        this.modelPresets = data.presets;
+      }
+    } catch (error) {
+      console.warn("[scheduler] Failed to load model presets", error);
+    }
+  },
+
   deriveActiveProject() {
     const selected = chatsStore?.selectedContext || null;
     if (!selected || !selected.project) return null;
@@ -1013,6 +1032,7 @@ const schedulerStoreModel = {
     this.isCreating = true;
     this.isEditing = false;
     await this.refreshProjectOptions();
+    await this.fetchModelPresets();
 
     let initialProject = this.deriveActiveProject();
     if (!initialProject && this.projectOptions.length > 0) {
@@ -1028,6 +1048,7 @@ const schedulerStoreModel = {
   },
 
   async startEditTask(taskId) {
+    await this.fetchModelPresets();
     const task = this.tasks.find((t) => t.uuid === taskId);
     if (!task) {
       this.notifyError("Task not found");
